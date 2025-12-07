@@ -26,6 +26,8 @@
 #include "DatabaseEnv.h"
 #include "ScriptMgr.h"
 
+#include <vector>
+
 #include "AuctionHouseBot.h"
 #include "AuctionHouseBotCommon.h"
 #include "AuctionHouseSearcher.h"
@@ -51,35 +53,50 @@ AuctionHouseBot::~AuctionHouseBot()
     // Nothing
 }
 
-uint32 AuctionHouseBot::getElement(std::set<uint32> set, int index, uint32 botId, uint32 maxDup, AuctionHouseObject* auctionHouse)
+uint32 AuctionHouseBot::getElement(const std::set<uint32>& itemSet, uint32 maxDup)
 {
-    std::set<uint32>::iterator it = set.begin();
-    std::advance(it, index);
-
-    if (maxDup > 0)
+    if (itemSet.empty())
     {
-        uint32 noStacks = 0;
+        return 0;
+    }
 
-        for (AuctionHouseObject::AuctionEntryMap::const_iterator itr = auctionHouse->GetAuctionsBegin(); itr != auctionHouse->GetAuctionsEnd(); ++itr)
+    //
+    // If no duplicate limit, pick random directly from the full set
+    //
+    if (maxDup == 0)
+    {
+        auto it = itemSet.begin();
+        std::advance(it, urand(0, itemSet.size() - 1));
+        return *it;
+    }
+
+    //
+    // Filter to items that haven't reached maxDup yet
+    // Uses _auctionItemCounts cache (built once per Sell cycle)
+    //
+    std::vector<uint32> availableItems;
+    availableItems.reserve(itemSet.size());
+
+    for (uint32 itemId : itemSet)
+    {
+        auto countIt = _auctionItemCounts.find(itemId);
+        uint32 currentCount = (countIt != _auctionItemCounts.end()) ? countIt->second : 0;
+
+        if (currentCount < maxDup)
         {
-            AuctionEntry* Aentry = itr->second;
-
-            if (Aentry->owner.GetCounter() == botId)
-            {
-                if (*it == Aentry->item_template)
-                {
-                    noStacks++;
-                }
-            }
-        }
-
-        if (noStacks >= maxDup)
-        {
-            return 0;
+            availableItems.push_back(itemId);
         }
     }
 
-    return *it;
+    //
+    // True random from valid subset
+    //
+    if (availableItems.empty())
+    {
+        return 0;  // All items in this bin are at max duplicates
+    }
+
+    return availableItems[urand(0, availableItems.size() - 1)];
 }
 
 uint32 AuctionHouseBot::getStackCount(AHBConfig* config, uint32 max)
@@ -556,6 +573,25 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
     // don't mess with the AH update let server do it.
     //auctionHouseObject->Update();
 
+    //
+    // Build item count cache once per sell cycle for duplicate checking
+    // This replaces the O(N) auction scan per item selection with a single O(N) scan
+    //
+    _auctionItemCounts.clear();
+
+    if (config->DuplicatesCount > 0)
+    {
+        for (auto itr = auctionHouse->GetAuctionsBegin(); itr != auctionHouse->GetAuctionsEnd(); ++itr)
+        {
+            AuctionEntry* entry = itr->second;
+
+            if (entry->owner.GetCounter() == _id)
+            {
+                _auctionItemCounts[entry->item_template]++;
+            }
+        }
+    }
+
     // 
     // Check if we are clear to proceed
     // 
@@ -662,13 +698,13 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
             if ((config->GreyItemsBin.size() > 0) && (currentGreyItems < maxGreyI))
             {
                 itemTypeSelectedToSell = AHB_GREY_I;
-                itemID = getElement(config->GreyItemsBin, urand(0, config->GreyItemsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->GreyItemsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0 && (config->GreyTradeGoodsBin.size() > 0) && (currentGreyTG < maxGreyTG))
             {
                 itemTypeSelectedToSell = AHB_GREY_TG;
-                itemID = getElement(config->GreyTradeGoodsBin, urand(0, config->GreyTradeGoodsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->GreyTradeGoodsBin, config->DuplicatesCount);
             }
 
             // Normal
@@ -676,13 +712,13 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
             if (itemID == 0 && (config->WhiteItemsBin.size() > 0) && (currentWhiteItems < maxWhiteI))
             {
                 itemTypeSelectedToSell = AHB_WHITE_I;
-                itemID = getElement(config->WhiteItemsBin, urand(0, config->WhiteItemsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->WhiteItemsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0 && (config->WhiteTradeGoodsBin.size() > 0) && (currentWhiteTG < maxWhiteTG))
             {
                 itemTypeSelectedToSell = AHB_WHITE_TG;
-                itemID = getElement(config->WhiteTradeGoodsBin, urand(0, config->WhiteTradeGoodsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->WhiteTradeGoodsBin, config->DuplicatesCount);
             }
 
             // Uncommon
@@ -690,13 +726,13 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
             if (itemID == 0 && (config->GreenItemsBin.size() > 0) && (currentGreenItems < maxGreenI))
             {
                 itemTypeSelectedToSell = AHB_GREEN_I;
-                itemID = getElement(config->GreenItemsBin, urand(0, config->GreenItemsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->GreenItemsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0 && (config->GreenTradeGoodsBin.size() > 0) && (currentGreenTG < maxGreenTG))
             {
                 itemTypeSelectedToSell = AHB_GREEN_TG;
-                itemID = getElement(config->GreenTradeGoodsBin, urand(0, config->GreenTradeGoodsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->GreenTradeGoodsBin, config->DuplicatesCount);
             }
 
             // Rare
@@ -704,13 +740,13 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
             if (itemID == 0 && (config->BlueItemsBin.size() > 0) && (currentBlueItems < maxBlueI))
             {
                 itemTypeSelectedToSell = AHB_BLUE_I;
-                itemID = getElement(config->BlueItemsBin, urand(0, config->BlueItemsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->BlueItemsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0 && (config->BlueTradeGoodsBin.size() > 0) && (currentBlueTG < maxBlueTG))
             {
                 itemTypeSelectedToSell = AHB_BLUE_TG;
-                itemID = getElement(config->BlueTradeGoodsBin, urand(0, config->BlueTradeGoodsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->BlueTradeGoodsBin, config->DuplicatesCount);
             }
 
             // Epic
@@ -718,13 +754,13 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
             if (itemID == 0 && (config->PurpleItemsBin.size() > 0) && (currentPurpleItems < maxPurpleI))
             {
                 itemTypeSelectedToSell = AHB_PURPLE_I;
-                itemID = getElement(config->PurpleItemsBin, urand(0, config->PurpleItemsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->PurpleItemsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0 && (config->PurpleTradeGoodsBin.size() > 0) && (currentPurpleTG < maxPurpleTG))
             {
                 itemTypeSelectedToSell = AHB_PURPLE_TG;
-                itemID = getElement(config->PurpleTradeGoodsBin, urand(0, config->PurpleTradeGoodsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->PurpleTradeGoodsBin, config->DuplicatesCount);
             }
 
             // Legendary
@@ -732,13 +768,13 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
             if (itemID == 0 && (config->OrangeItemsBin.size() > 0) && (currentOrangeItems < maxOrangeI))
             {
                 itemTypeSelectedToSell = AHB_ORANGE_I;
-                itemID = getElement(config->OrangeItemsBin, urand(0, config->OrangeItemsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->OrangeItemsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0 && (config->OrangeTradeGoodsBin.size() > 0) && (currentOrangeTG < maxOrangeTG))
             {
                 itemTypeSelectedToSell = AHB_ORANGE_TG;
-                itemID = getElement(config->OrangeTradeGoodsBin, urand(0, config->OrangeTradeGoodsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->OrangeTradeGoodsBin, config->DuplicatesCount);
             }
 
             // Artifact
@@ -746,13 +782,13 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
             if (itemID == 0 && (config->YellowItemsBin.size() > 0) && (currentYellowItems < maxYellowI))
             {
                 itemTypeSelectedToSell = AHB_YELLOW_I;
-                itemID = getElement(config->YellowItemsBin, urand(0, config->YellowItemsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->YellowItemsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0 && (config->YellowTradeGoodsBin.size() > 0) && (currentYellowTG < maxYellowTG))
             {
                 itemTypeSelectedToSell = AHB_YELLOW_TG;
-                itemID = getElement(config->YellowTradeGoodsBin, urand(0, config->YellowTradeGoodsBin.size() - 1), _id, config->DuplicatesCount, auctionHouse);
+                itemID = getElement(config->YellowTradeGoodsBin, config->DuplicatesCount);
             }
 
             if (itemID == 0)
@@ -921,6 +957,14 @@ void AuctionHouseBot::Sell(Player* AHBplayer, AHBConfig* config)
         auctionEntry->SaveToDB(trans);
 
         CharacterDatabase.CommitTransaction(trans);
+
+        //
+        // Update the item count cache for duplicate tracking within this cycle
+        //
+        if (config->DuplicatesCount > 0)
+        {
+            _auctionItemCounts[itemID]++;
+        }
 
         // 
         // Increments the number of items presents in the auction

@@ -24,6 +24,8 @@
 #include "ObjectGuid.h"
 #include "AuctionHouseMgr.h"
 
+#include <unordered_map>
+
 #include "AuctionHouseBotCommon.h"
 #include "AuctionHouseBotConfig.h"
 
@@ -47,6 +49,9 @@ private:
     time_t     _lastrun_h_sec;
     time_t     _lastrun_n_sec;
 
+    // Cache of item counts for duplicate checking, rebuilt each Sell() cycle
+    std::unordered_map<uint32, uint32> _auctionItemCounts;
+
     //
     // Main operations
     //
@@ -62,7 +67,7 @@ private:
     uint32 getNofAuctions(AHBConfig* config, AuctionHouseObject* auctionHouse, ObjectGuid guid);
     uint32 getStackCount(AHBConfig* config, uint32 max);
     uint32 getElapsedTime(uint32 timeClass);
-    uint32 getElement(std::set<uint32> set, int index, uint32 botId, uint32 maxDup, AuctionHouseObject* auctionHouse);
+    uint32 getElement(const std::set<uint32>& itemSet, uint32 maxDup);
 
 public:
     AuctionHouseBot(uint32 account, uint32 id);
